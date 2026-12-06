@@ -20,11 +20,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Download repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Extract Android project ZIP
       - name: Extract Android project ZIP
         run: |
+          set -e
+
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
@@ -38,7 +42,7 @@ jobs:
           WRAPPER=$(find project -type f -name gradlew -print -quit)
 
           if [ -z "$WRAPPER" ]; then
-            echo "gradlew not found!"
+            echo "gradlew not found inside ZIP!"
             exit 1
           fi
 
@@ -47,12 +51,31 @@ jobs:
 
           echo "Project found: $PROJECT_DIR"
 
+      # 3. Fix AppCompat dependency
+      - name: Fix AppCompat for Android 4.4
+        run: |
+          set -e
+
+          BUILD_FILE="$PROJECT_DIR/app/build.gradle"
+
+          if [ ! -f "$BUILD_FILE" ]; then
+            echo "app/build.gradle not found!"
+            exit 1
+          fi
+
+          sed -i 's/androidx.appcompat:appcompat:1\.7\.0/androidx.appcompat:appcompat:1.6.1/g' "$BUILD_FILE"
+
+          echo "Updated AppCompat dependency:"
+          grep "androidx.appcompat" "$BUILD_FILE"
+
+      # 4. Setup Java
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
+      # 5. Setup Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -60,16 +83,19 @@ jobs:
           log-accepted-android-sdk-licenses: false
           packages: platform-tools
 
+      # 6. Install Android SDK packages
       - name: Install Android SDK packages
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
+      # 7. Build APK
       - name: Build Debug and Release APK
         run: |
           cd "$PROJECT_DIR"
           chmod +x ./gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
 
+      # 8. Upload APK
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -77,6 +103,7 @@ jobs:
           path: project/**/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
+      # 9. Create GitHub Release
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
