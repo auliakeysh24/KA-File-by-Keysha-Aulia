@@ -26,7 +26,6 @@ jobs:
       - name: Extract Android project ZIP
         run: |
           set -e
-
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
@@ -47,51 +46,6 @@ jobs:
           PROJECT_DIR=$(dirname "$WRAPPER")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project directory: $PROJECT_DIR"
-          ls -la "$PROJECT_DIR"
-
-      - name: Fix AppCompat dependency
-        run: |
-          python3 - "$PROJECT_DIR" <<'PY'
-          import sys
-          from pathlib import Path
-
-          root = Path(sys.argv[1])
-          files = []
-
-          for path in root.rglob("*"):
-              if path.is_file() and path.name.endswith(
-                  (".gradle", ".gradle.kts", ".toml")
-              ):
-                  files.append(path)
-
-          changed = []
-
-          for path in files:
-              try:
-                  lines = path.read_text().splitlines(keepends=True)
-                  updated = []
-
-                  for line in lines:
-                      if "appcompat" in line.lower() and "1.7.0" in line:
-                          line = line.replace("1.7.0", "1.6.1")
-                          changed.append(str(path))
-
-                      updated.append(line)
-
-                  path.write_text("".join(updated))
-              except (UnicodeDecodeError, OSError):
-                  continue
-
-          if changed:
-              print("AppCompat updated to 1.6.1:")
-              for item in sorted(set(changed)):
-                  print(item)
-          else:
-              print("No direct AppCompat 1.7.0 declaration found.")
-              print("Continuing with the existing configuration.")
-          PY
-
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
@@ -109,15 +63,10 @@ jobs:
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Validate Gradle project
-        run: |
-          cd "$PROJECT_DIR"
-          chmod +x ./gradlew
-          ./gradlew --version
-
       - name: Build Debug and Release APK
         run: |
           cd "$PROJECT_DIR"
+          chmod +x ./gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
 
       - name: Upload APK artifacts
