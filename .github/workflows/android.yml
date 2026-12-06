@@ -20,11 +20,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Download repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Extract Android project ZIP
       - name: Extract Android project ZIP
         run: |
           set -e
@@ -32,7 +30,7 @@ jobs:
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "Project ZIP not found!"
+            echo "ERROR: Project ZIP not found!"
             exit 1
           fi
 
@@ -42,40 +40,64 @@ jobs:
           WRAPPER=$(find project -type f -name gradlew -print -quit)
 
           if [ -z "$WRAPPER" ]; then
-            echo "gradlew not found inside ZIP!"
+            echo "ERROR: gradlew not found inside ZIP!"
             exit 1
           fi
 
           PROJECT_DIR=$(dirname "$WRAPPER")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Project found: $PROJECT_DIR"
+          echo "Project directory: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
 
-      # 3. Fix AppCompat dependency
-      - name: Fix AppCompat for Android 4.4
+      - name: Fix AppCompat dependency
         run: |
-          set -e
+          python3 - "$PROJECT_DIR" <<'PY'
+          import sys
+          from pathlib import Path
 
-          BUILD_FILE="$PROJECT_DIR/app/build.gradle"
+          root = Path(sys.argv[1])
+          files = []
 
-          if [ ! -f "$BUILD_FILE" ]; then
-            echo "app/build.gradle not found!"
-            exit 1
-          fi
+          for path in root.rglob("*"):
+              if path.is_file() and path.name.endswith(
+                  (".gradle", ".gradle.kts", ".toml")
+              ):
+                  files.append(path)
 
-          sed -i 's/androidx.appcompat:appcompat:1\.7\.0/androidx.appcompat:appcompat:1.6.1/g' "$BUILD_FILE"
+          changed = []
 
-          echo "Updated AppCompat dependency:"
-          grep "androidx.appcompat" "$BUILD_FILE"
+          for path in files:
+              try:
+                  lines = path.read_text().splitlines(keepends=True)
+                  updated = []
 
-      # 4. Setup Java
+                  for line in lines:
+                      if "appcompat" in line.lower() and "1.7.0" in line:
+                          line = line.replace("1.7.0", "1.6.1")
+                          changed.append(str(path))
+
+                      updated.append(line)
+
+                  path.write_text("".join(updated))
+              except (UnicodeDecodeError, OSError):
+                  continue
+
+          if changed:
+              print("AppCompat updated to 1.6.1:")
+              for item in sorted(set(changed)):
+                  print(item)
+          else:
+              print("No direct AppCompat 1.7.0 declaration found.")
+              print("Continuing with the existing configuration.")
+          PY
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      # 5. Setup Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -83,19 +105,21 @@ jobs:
           log-accepted-android-sdk-licenses: false
           packages: platform-tools
 
-      # 6. Install Android SDK packages
       - name: Install Android SDK packages
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      # 7. Build APK
-      - name: Build Debug and Release APK
+      - name: Validate Gradle project
         run: |
           cd "$PROJECT_DIR"
           chmod +x ./gradlew
+          ./gradlew --version
+
+      - name: Build Debug and Release APK
+        run: |
+          cd "$PROJECT_DIR"
           ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
 
-      # 8. Upload APK
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -103,7 +127,6 @@ jobs:
           path: project/**/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
 
-      # 9. Create GitHub Release
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
