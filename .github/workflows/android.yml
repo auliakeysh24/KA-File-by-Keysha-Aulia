@@ -8,8 +8,15 @@ on:
       - master
     tags:
       - "v*"
+
   pull_request:
+
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag GitHub Release yang akan diperbarui"
+        required: true
+        default: "v2.0.1"
 
 permissions:
   contents: write
@@ -26,6 +33,7 @@ jobs:
       - name: Extract Android project ZIP
         run: |
           set -e
+
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
@@ -39,7 +47,7 @@ jobs:
           WRAPPER=$(find project -type f -name gradlew -print -quit)
 
           if [ -z "$WRAPPER" ]; then
-            echo "ERROR: gradlew not found inside ZIP!"
+            echo "ERROR: gradlew not found!"
             exit 1
           fi
 
@@ -63,21 +71,38 @@ jobs:
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Build Debug and Release APK
+      - name: Build APK
         run: |
           cd "$PROJECT_DIR"
           chmod +x ./gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleDebug assembleRelease
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Prepare signed Debug APK
+        run: |
+          set -e
+
+          DEBUG_APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
+            -type f -name '*.apk' -print -quit)
+
+          if [ -z "$DEBUG_APK" ]; then
+            echo "ERROR: Debug APK not found!"
+            exit 1
+          fi
+
+          mkdir -p release-apk
+          cp "$DEBUG_APK" release-apk/KA-Files-2.0.1-debug-signed.apk
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: KA-Files-APK
-          path: project/**/app/build/outputs/apk/**/*.apk
+          path: release-apk/*.apk
           if-no-files-found: error
 
-      - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish APK to GitHub Releases
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          files: project/**/app/build/outputs/apk/release/*.apk
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: release-apk/*.apk
+          generate_release_notes: true
